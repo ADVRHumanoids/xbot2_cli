@@ -53,6 +53,20 @@ def main():
     cmd_parser.add_argument('--id', nargs='+', type=int, required=True, help='ID of the ECAT slave')
     cmd_parser.set_defaults(func=context.exec_cmd)
 
+    # synapticon offset angle
+    offset_parser = subparsers.add_parser('synapticon_offset_angle',
+        help='Read, write or calibrate the commutation angle offset of Synapticon drives')
+    offset_parser.add_argument('action', choices=['read', 'write', 'calibrate'], help='Action')
+    offset_parser.add_argument('value', type=str, nargs='?', help='Offset to write [0-4095] (write only)')
+    offset_parser.add_argument('--id', nargs='+', type=int, help='ID of the ECAT slave (required for write/calibrate)')
+    offset_parser.add_argument('--method', type=int, choices=[0, 1, 2], help='Measurement method (0x2009:3, calibrate only)')
+    offset_parser.add_argument('--torque-pct', type=int, help='Applied percent of rated torque [0-100] (0x2009:2, calibrate only)')
+    offset_parser.add_argument('--skip-phase-order', action='store_true', help='Skip motor phase order detection (calibrate only)')
+    offset_parser.add_argument('--timeout', type=float, default=30.0, help='Timeout of each OS command [s] (calibrate only)')
+    offset_parser.add_argument('--save', action='store_true', help='Save parameters to flash afterwards')
+    offset_parser.add_argument('--yes', '-y', action='store_true', help='Do not ask for confirmation')
+    offset_parser.set_defaults(func=context.synapticon_offset_angle)
+
     # list command
     list_parser = subparsers.add_parser('list', help='List available items')
     list_parser.set_defaults(func=context.list_id)
