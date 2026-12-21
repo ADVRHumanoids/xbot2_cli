@@ -195,13 +195,14 @@ class Context:
 
     def _offset_read(self, ids, verbose=True):
         res = {}
-        rows = [['ID', 'offset', 'el. deg', 'state', 'method', 'torque %']]
+        rows = [['ID', 'offset', 'el. deg', 'phases', 'state', 'method', 'torque %']]
         for id in ids:
             info = syn.SynapticonDrive(id, verbose=verbose).read_offset_info()
             res[id] = info
             offset = int(info[syn.OFFSET])
             state = int(info[syn.OFFSET_STATE])
             rows.append([id, offset, f'{syn.offset_to_deg(offset):.1f}',
+                         syn.phases_str(info[syn.PHASES_INV]),
                          syn.OFFSET_STATE_NAMES.get(state, state),
                          info[syn.METHOD], info[syn.TORQUE_PCT]])
         if verbose:
@@ -226,29 +227,36 @@ class Context:
     def _offset_calibrate(self, ids, args, verbose=True):
         if args.value is not None:
             raise syn.SynapticonError('calibrate takes no value')
+        if args.torque_pct is not None and not 0 <= args.torque_pct <= 100:
+            raise syn.SynapticonError(f'--torque-pct must be in [0, 100], got {args.torque_pct}')
         print('Commutation offset detection:\n'
-              ' - the ecat master must run in config_mode (no PDO exchange)\n'
-              ' - the motor will be powered and MAY ROTATE (up to one pole pair with method 0)\n'
-              ' - the joint must be unloaded and free to move; release the brake if needed')
+              ' - the ecat master must run in run_mode, with no other client starting these motors\n'
+              ' - each step runs on all drives at once; the motors will be powered and MAY ROTATE\n'
+              '   (up to one pole pair with method 0)\n'
+              ' - the joints must be unloaded and free to move; release the brakes if needed')
         if not args.yes and not self._confirm(f'calibrate ids {ids}?'):
             return
-        results = {}
-        for id in ids:
-            drive = syn.SynapticonDrive(id, verbose=verbose)
-            results[id] = drive.calibrate(method=args.method,
-                                          torque_pct=args.torque_pct,
-                                          phase_order=not args.skip_phase_order,
-                                          timeout=args.timeout)
-            if args.save:
-                drive.save_params()
-        if verbose:
-            rows = [['ID', 'old offset', 'new offset', 'new el. deg']]
-            for id, (old, new) in results.items():
-                rows.append([id, old, new, f'{syn.offset_to_deg(new):.1f}'])
-            print_table(rows)
-            if not args.save:
-                print('offsets are NOT saved to flash (use --save, or `ecat cmd CIRCULO_SAVE_PARAMS`)')
-        return results
+        calib = syn.Calibration(ids,
+                                method=args.method,
+                                current_pct=args.torque_pct,
+                                phase_order=not args.skip_phase_order,
+                                timeout=args.timeout,
+                                confirm=None if args.yes else self._confirm)
+        jobs = calib.run()
+        done = [j for j in jobs if j.ok and j.detected]
+        if args.save and done:
+            calib.print_summary()
+            changed = [j.id for j in done if j.new_phases_inv != j.old_phases_inv]
+            if changed:
+                print(f'WARNING: phase order CHANGED on ids {changed}')
+            if args.yes or self._confirm(f'save parameters to flash on ids {[j.id for j in done]}?'):
+                calib.save()
+        calib.print_summary()
+        if not any(j.saved for j in jobs) and done:
+            print('  offsets are NOT saved to flash (use --save, or `ecat cmd CIRCULO_SAVE_PARAMS`)')
+        if any(j.error is not None for j in jobs):
+            raise SystemExit(1)
+        return jobs
 
     @staticmethod
     def _confirm(question):
